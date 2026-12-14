@@ -120,7 +120,7 @@ for f in config.local.json config.local.js .rotation/secret-config.next.json .ro
   git -C "$REPO" check-ignore -q "$f" && ok ".gitignore drops $f" || no "$f not ignored"; done
 for f in secret-config.example.json src/app.html tools/prepare-rotation.py; do
   git -C "$REPO" check-ignore -q "$f" && no "$f is ignored" || ok "$f stays tracked"; done
-[ -z "$(git -C "$REPO" grep -lF -e "$PT" -e "$PC" -e "$PR" -- ':!test/jc36-modes.sh' ':!test/jc41-rotation.sh' 2>/dev/null)" ] && ok "repo has no placeholder values outside the tests" || no "repo grep hit"
+[ -z "$(git -C "$REPO" grep -lF -e "$PT" -e "$PC" -e "$PR" -- ':!test/jc36-modes.sh' ':!test/jc41-rotation.sh' ':!test/jc424-backups.sh' 2>/dev/null)" ] && ok "repo has no placeholder values outside the tests" || no "repo grep hit"
 [ -z "$(git -C "$REPO" ls-files .rotation)" ] && ok ".rotation/ not in the repo" || no ".rotation tracked"
 [ -z "$(grep -rlF '/workspace/cat-health' "$REPO/tools")" ] && ok "no hardcoded app dir in tools/" || no "hardcoded app dir"
 

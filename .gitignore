@@ -5,6 +5,9 @@ credentials*
 secret-config*.json
 !secret-config.example.json
 backups/
+*backup*.json
+*-owner-*.json
+*-public-*.json
 /docs/*rotation-plan*
 site-config.json
 .herenow/
