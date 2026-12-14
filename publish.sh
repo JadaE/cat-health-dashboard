@@ -8,6 +8,7 @@
 # Prints the secret app URL only when SHOW_URL=1.
 # Refuses to publish unless site/ is private (dirs 0700, data.json + app index.html 0600) and the
 # release gate passes for <version> (Review & Release sign-off on this exact site/).
+# Also refuses if site/ holds anything backup-looking or a copy of a file in backups/ (tools/check-no-backups.sh).
 # Options: CAT_HEALTH_DIR=<dir> (app dir; default is this script's folder), PUBLISH_DRY_RUN=1 (run the
 #          local checks only: no release gate, no here.now call), SKIP_BUILD=1 (check the existing site/).
 set -euo pipefail
@@ -28,6 +29,7 @@ COLL=$(jq -r .collection "$CFG"); TOK=$(jq -r .path_token "$CFG")
 jq -e --arg c "$COLL" '.collections[$c]' "$DIR/site/.herenow/data.json" >/dev/null || { echo "bad Site Data manifest" >&2; exit 1; }
 [ -f "$DIR/site/$TOK/index.html" ] || { echo "app not at secret path" >&2; exit 1; }
 bash "$DIR/tools/check-site-modes.sh" "$DIR" "$TOK" || { echo "site/ is readable by other accounts; NOT publishing" >&2; exit 1; }
+bash "$DIR/tools/check-no-backups.sh" "$DIR" || { echo "site/ holds backup-looking files; NOT publishing" >&2; exit 1; }
 KEYVAL="${HERENOW_API_KEY:-$(cat "$HOME/.herenow/credentials" 2>/dev/null || true)}"
 if [ -n "$KEYVAL" ] && grep -rqF -- "$KEYVAL" "$DIR/site"; then echo "API key found in site files; NOT publishing" >&2; exit 1; fi
 if grep -rqiE 'HERENOW_API_KEY|Authorization|Bearer|api[_-]?key|claim_?token|hnk_' "$DIR/site"; then echo "credential-looking text in site files; NOT publishing" >&2; exit 1; fi

@@ -33,7 +33,9 @@ assert src.count('/*STORE*/')==1 and store.count('/*DATA_API*/')==1
 (app/'index.html').write_text(src.replace('/*STORE*/',store.replace('/*DATA_API*/','/.herenow/data/'+coll)))
 for r in retired:
   if r in (app/'index.html').read_text():die('a retired collection name ended up in the app page')
-for f in (D/'src/assets').iterdir():shutil.copy(f,app/f.name)
+for f in (D/'src/assets').iterdir():
+  if f.is_symlink() or not f.is_file():die('src/assets may hold plain files only')
+  shutil.copy(f,app/f.name)
 shutil.copy(D/'src/root.html',out/'index.html')
 (out/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
 if (D/'src/_headers').exists():shutil.copy(D/'src/_headers',out/'_headers')

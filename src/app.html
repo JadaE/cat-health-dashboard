@@ -216,7 +216,9 @@ const logsFor=id=>state.items.filter(x=>x.kind==='log'&&x.catId===id).sort((a,b)
 function stamp(x){x.updatedAt=Date.now();x.lastEditedBy=me||'';return x;}
 function save(){Store.save(state);}
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2200);}
-function avatar(c){return c.photo?`<div class="av"><img alt="" src="${esc(c.photo)}"></div>`:`<div class="av">${esc((c.name||'?').trim().charAt(0).toUpperCase()||'?')}</div>`;}
+// Photos are shown or saved only if they are https: links or data:image/ pictures (anything else is dropped).
+function safePhoto(u){if(typeof u!=='string')return '';if(/^data:image\//i.test(u))return u;try{return new URL(u).protocol==='https:'?u:'';}catch(e){return '';}}
+function avatar(c){const ph=safePhoto(c.photo);return ph?`<div class="av"><img alt="" src="${esc(ph)}"></div>`:`<div class="av">${esc((c.name||'?').trim().charAt(0).toUpperCase()||'?')}</div>`;}
 const isWeight=l=>l.type==='weight'&&typeof l.weightLb==='number';
 const lb=n=>(Math.round(n*100)/100).toString()+' lb';
 
@@ -297,6 +299,7 @@ let catDraft=null,catEditing=null;
 function openCat(id){
   catEditing=id;const c=id?catById(id):null;
   catDraft=c?JSON.parse(JSON.stringify(c)):{id:uid(),kind:'cat',name:'',birthday:'',ageYears:null,sex:'',breed:'',color:'',photo:''};
+  catDraft.photo=safePhoto(catDraft.photo);
   $('#catDlgTitle').textContent=c?'Edit '+c.name:'Add a cat';
   $('#cName').value=catDraft.name;$('#cBday').value=catDraft.birthday||'';$('#cBday').max=ymd(Date.now());
   $('#cAge').value=!catDraft.birthday&&typeof catDraft.ageYears==='number'?catDraft.ageYears:'';
@@ -304,7 +307,7 @@ function openCat(id){
   $('#cDelete').hidden=!c;$('#cEdited').textContent=c&&c.lastEditedBy?`Last edited by ${PEOPLE[c.lastEditedBy]||''} · ${ago(c.updatedAt)}`:'';
   photoPrev();$('#catDlg').showModal();if(!c)setTimeout(()=>$('#cName').focus(),50);
 }
-function photoPrev(){$('#cPhotoPrev').innerHTML=catDraft.photo?`<img alt="" src="${esc(catDraft.photo)}">`:'📷';$('#cPhotoClear').hidden=!catDraft.photo;}
+function photoPrev(){const ph=safePhoto(catDraft.photo);$('#cPhotoPrev').innerHTML=ph?`<img alt="" src="${esc(ph)}">`:'📷';$('#cPhotoClear').hidden=!ph;}
 $('#cPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();const url=URL.createObjectURL(f);
   img.onload=()=>{const S=160,cv=document.createElement('canvas');cv.width=cv.height=S;const s=Math.min(img.width,img.height);
     cv.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,S,S);URL.revokeObjectURL(url);
@@ -326,6 +329,7 @@ $('#catForm').onsubmit=e=>{e.preventDefault();
   else if(isFinite(age)){if(!prev||prev.ageYears!==age||prev.birthday){catDraft.ageYears=age;catDraft.ageAsOf=Date.now();}}
   else{catDraft.ageYears=null;catDraft.ageAsOf=null;}
   stamp(catDraft);
+  catDraft.photo=safePhoto(catDraft.photo);
   if(prev){Object.assign(prev,catDraft);}else{catDraft.createdAt=Date.now();catDraft.createdBy=me||'';state.items.push(catDraft);view.cat=catDraft.id;}
   save();$('#catDlg').close();render();toast(prev?'Saved':`Added ${name}`);};
 $('#cDelete').onclick=()=>{const c=catById(catEditing);if(!c)return;const n=logsFor(c.id).length;
@@ -425,7 +429,7 @@ $('#meChip').onclick=askWho;
 setInterval(()=>{if(!document.hidden&&!$('#catDlg').open&&!$('#logDlg').open)render();},60000);
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();if(!me)askWho();Store.start();
-window.__cats={get state(){return state;},get me(){return me;},store:Store,fromChicago,ymd};
+window.__cats={get state(){return state;},get me(){return me;},store:Store,fromChicago,ymd,safePhoto};
 </script>
 </body>
 </html>
