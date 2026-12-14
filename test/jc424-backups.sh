@@ -54,6 +54,36 @@ build; mkdir "$A/backups"; BACKUPS_DIR="$A/elsewhere"; mkdir "$BACKUPS_DIR"; ech
 out=$(BACKUPS_DIR="$BACKUPS_DIR" bash "$G" "$A" 2>&1); rc=$?; [ $rc = 1 ] && ok "BACKUPS_DIR override is honored" || no "BACKUPS_DIR override ignored rc=$rc"
 unset BACKUPS_DIR
 
+echo "== 3b. symlinked backups folder, and symlinks inside it (round-1 must-fixes; run as a normal user, not root)"
+if [ "$(id -u)" = 0 ]; then echo "SKIP: running as root (permission probes would pass)"; fi
+REAL=$T/realbk; ELSE=$T/elsewhere
+fresh(){ build; rm -rf "$REAL" "$ELSE"; mkdir "$REAL" "$ELSE"; echo '{"records":[{"note":"BACKUPSECRET"}]}' > "$ELSE/real.json"; }
+expect_fail(){ guard; [ $rc = 1 ] && printf '%s' "$out" | grep -q "BACKUP GUARD" && ok "fails: $1" || no "accepted: $1 (rc=$rc)"; leak "$out" && no "output leaked a name/value ($1)"; }
+expect_pass(){ guard; [ $rc = 0 ] && ok "passes: $1" || no "rejected: $1 (rc=$rc: $out)"; }
+fresh; cp "$ELSE/real.json" "$REAL/a.json"; ln -s "$REAL" "$A/backups"; expect_pass "backups is a symlink to a folder, no copy in site/"
+cp "$REAL/a.json" "$S/$PT/logo.txt"; expect_fail "backups is a symlink to a folder and site/ has a renamed copy (MF-1)"
+fresh; ln -s "$T/does-not-exist" "$A/backups"; expect_fail "backups is a dangling symlink (MF-1)"
+fresh; ln -s "$ELSE/real.json" "$A/backups"; expect_fail "backups is a symlink to a plain file"
+fresh; ln -s "$REAL" "$T/hop"; ln -s "$T/hop" "$A/backups"; cp "$ELSE/real.json" "$REAL/a.json"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "backups is a chain of symlinks and site/ has a copy"
+fresh; cp "$ELSE/real.json" "$REAL/a.json"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; ln -s "$REAL" "$T/viaenv"
+out=$(BACKUPS_DIR="$T/viaenv" bash "$G" "$A" 2>&1); rc=$?; [ $rc = 1 ] && ok "fails: BACKUPS_DIR is a symlink and site/ has a copy" || no "BACKUPS_DIR symlink accepted rc=$rc"
+out=$(BACKUPS_DIR="$T/nope-dangling" bash "$G" "$A" 2>&1); rc=$?; [ $rc = 0 ] && ok "passes: BACKUPS_DIR points at nothing at all (no backups exist)" || no "missing BACKUPS_DIR rejected rc=$rc"
+fresh; ln -s "$ELSE/real.json" "$REAL/link.json"; ln -s "$REAL" "$A/backups"; expect_pass "a symlink inside backups/ with no copy in site/"
+cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "a backup kept as a symlink inside backups/ and a renamed copy in site/ (MF-2)"
+fresh; mkdir "$A/backups"; ln -s "$ELSE/real.json" "$A/backups/link.json"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "same, with a plain backups/ folder (MF-2)"
+fresh; mkdir "$A/backups"; ln -s ../../elsewhere/real.json "$A/backups/rel.json"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "a relative symlink in backups/ and a renamed copy in site/"
+fresh; mkdir "$A/backups"; ln -s "$ELSE/real.json" "$A/backups/l1"; ln -s "$A/backups/l1" "$A/backups/l2"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "a link to a link inside backups/ and a copy in site/"
+fresh; mkdir "$A/backups"; ln -s "$T/gone.json" "$A/backups/dead.json"; expect_fail "a dangling symlink inside backups/ (fails closed)"
+fresh; mkdir "$A/backups"; ln -s "$ELSE" "$A/backups/dirlink"; expect_fail "a symlink to a folder inside backups/ (cannot be compared, fails closed)"
+fresh; mkdir "$A/backups" "$A/backups/sub"; cp "$ELSE/real.json" "$A/backups/sub/deep.json"; ln -s "$A/backups/sub/deep.json" "$A/backups/top-link"; cp "$ELSE/real.json" "$S/$PT/logo.txt"; expect_fail "copy of a file kept in a subfolder of backups/"
+if [ "$(id -u)" != 0 ]; then
+  fresh; mkdir "$A/backups"; echo x > "$A/backups/locked.json"; chmod 000 "$A/backups/locked.json"; expect_fail "an unreadable file in backups/"; chmod 600 "$A/backups/locked.json"
+  fresh; mkdir -p "$A/backups/sub"; echo x > "$A/backups/sub/f.json"; chmod 000 "$A/backups/sub"; expect_fail "an unreadable subfolder in backups/"; chmod 700 "$A/backups/sub"
+  fresh; mkdir "$A/backups"; echo x > "$A/backups/f.json"; chmod 000 "$A/backups"; expect_fail "an unreadable backups/ folder"; chmod 700 "$A/backups"
+  fresh; mkdir "$A/backups"; echo x > "$ELSE/locked"; chmod 000 "$ELSE/locked"; ln -s "$ELSE/locked" "$A/backups/l"; expect_fail "a symlink in backups/ to an unreadable file"; chmod 600 "$ELSE/locked"
+fi
+fresh; mkdir "$A/backups"; expect_pass "an empty backups/ folder"
+
 echo "== 4. guard fails on its own errors"
 bash "$G" >/dev/null 2>&1; [ $? = 2 ] && ok "no argument -> exit 2" || no "no-arg"
 bash "$G" "$T/nothing-here" >/dev/null 2>&1; [ $? = 2 ] && ok "missing site/ -> exit 2" || no "missing site accepted"
@@ -80,6 +110,6 @@ echo "== 7. .gitignore keeps backup-looking files out of git"
 for f in backups/x.json old-slug-owner-20260101.json old-slug-public-20260101.json my-backup.json; do
   git -C "$REPO" check-ignore -q "$f" && ok ".gitignore drops $f" || no "$f not ignored"; done
 git -C "$REPO" check-ignore -q secret-config.example.json && no "example config is ignored" || ok "secret-config.example.json stays tracked"
-[ -z "$(git -C "$REPO" ls-files | grep -iE 'backup|-owner-|-public-')" ] && ok "no backup-looking file is tracked" || no "a backup-looking file is tracked"
+[ -z "$(git -C "$REPO" ls-files | grep -iE 'backup|-owner-|-public-' | grep -vxF -e test/jc424-backups.sh -e tools/check-no-backups.sh)" ] && ok "no backup-looking file is tracked" || no "a backup-looking file is tracked"
 
 echo; echo "TOTAL pass=$pass fail=$failn"; [ $failn = 0 ]

@@ -5,6 +5,7 @@
 # looks like a backup/export/archive/database (backup, export, owner/public dump, .bak/.zip/.tar/.gz/.sql/
 # .db/...), any .json other than .herenow/data.json, any file type outside the plain web list, or any
 # file with the same contents as a file in <app dir>/backups (override: BACKUPS_DIR=<dir>).
+# A backups path that is a symlink is followed; one that exists but is dangling or unreadable fails the check.
 # Exit 2 for bad arguments or a missing site/. Any internal error also fails the check (fail closed).
 # Output: counts and reasons only. It never prints file names (names can hold private values) or contents.
 set -uo pipefail
@@ -38,14 +39,28 @@ t=$(find "$S" -type f ! -iname '*.html' ! -iname '*.js' ! -iname '*.css' ! -inam
   ! -iname '*.webmanifest' ! -iname '*.txt' ! -iname '_headers' ! -path "$S/.herenow/data.json" -print 2>/dev/null) || fail "find failed (types)"
 [ "$(cnt "$t")" = 0 ] || fail "$(cnt "$t") file(s) of a type the app does not use under site/"
 
-# 6. nothing in site/ may be a copy of a file in the owner backups folder
-if [ -e "$BK" ]; then
-  [ -d "$BK" ] || fail "backups path exists but is not a folder"
-  case "$(realpath -m "$BK")/" in "$(realpath -m "$S")"/*) fail "the backups folder is inside site/";; esac
-  if hb=$(find "$BK" -type f -exec sha256sum {} + 2>/dev/null | cut -d' ' -f1 | sort -u) && hs=$(find "$S" -type f -exec sha256sum {} + 2>/dev/null | cut -d' ' -f1 | sort -u); then
-    m=$(comm -12 <(printf '%s\n' "$hb") <(printf '%s\n' "$hs") | grep -c . || true)
-    [ "$m" = 0 ] || fail "$m file(s) under site/ have the same contents as a file in the backups folder"
-  else fail "could not compare site/ with the backups folder"; fi
+# 6. nothing in site/ may be a copy of a file in the owner backups folder.
+#    If the backups path exists at all (a folder, a symlink to one, even a dangling link) it must resolve to a
+#    readable folder, or the check fails. Symlinks inside it are followed one by one: each must resolve to a
+#    readable regular file (its contents are compared); a dangling, unreadable or non-file link fails the check.
+if [ -e "$BK" ] || [ -L "$BK" ]; then
+  BKR=$(realpath -e -- "$BK" 2>/dev/null) && [ -d "$BKR" ] && [ -r "$BKR" ] && [ -x "$BKR" ] || { fail "backups path exists but does not resolve to a readable folder"; BKR=""; }
+  if [ -n "$BKR" ]; then
+    case "$BKR/" in "$(realpath -m "$S")"/*) fail "the backups folder is inside site/";; esac
+    ERR=$(mktemp) || { echo "BACKUP GUARD: could not create a temp file" >&2; exit 2; }
+    hb=""; badl=0
+    while IFS= read -r -d '' e; do
+      t="$e"; if [ -L "$e" ]; then t=$(realpath -e -- "$e" 2>/dev/null) || { badl=$((badl+1)); continue; }; fi
+      if [ -f "$t" ] && [ -r "$t" ]; then h=$(sha256sum -- "$t" 2>/dev/null | cut -d' ' -f1); [ -n "$h" ] && hb="$hb$h"$'\n' || badl=$((badl+1)); else badl=$((badl+1)); fi
+    done < <(find "$BKR" \( -type f -o -type l \) -print0 2>"$ERR")
+    [ ! -s "$ERR" ] || fail "the backups folder has unreadable entries"
+    rm -f "$ERR"
+    [ "$badl" = 0 ] || fail "$badl entry(ies) in the backups folder are dangling or unreadable links, or not plain files"
+    if hs=$(find "$S" -type f -exec sha256sum {} + 2>/dev/null | cut -d' ' -f1 | sort -u); then
+      m=$(comm -12 <(printf '%s' "$hb" | sort -u) <(printf '%s\n' "$hs") | grep -c . || true)
+      [ "$m" = 0 ] || fail "$m file(s) under site/ have the same contents as a file in the backups folder"
+    else fail "could not compare site/ with the backups folder"; fi
+  fi
 fi
 [ $bad = 0 ] && echo "backup guard: site/ has no backup-looking or export files"
 exit $bad
