@@ -209,7 +209,7 @@ const upcoming=catId=>state.items.filter(x=>x.kind==='appt'&&x.status==='upcomin
 const shortDesc=d=>/vet/i.test(d||'')?'vet':(d||'appointment');
 function apptHTML(a){const past=a.at<Date.now();
   return `<div class="appt" data-appt="${esc(a.id)}"><span class="ic" style="font-size:22px">📅</span><div style="flex:1;min-width:0">
-    <div class="when">${esc(fmtAppt(a.at))}${past?' <span class="past">(past)</span>':''}</div><div>${esc(a.description)}</div>
+    <div class="when">${esc(fmtAppt(a.at))}<span data-due-past="${esc(a.at)}">${past?' <span class="past">(past)</span>':''}</span></div><div>${esc(a.description)}</div>
     <div class="sub">Added by ${esc(PEOPLE[a.createdBy]||'?')}${a.lastEditedBy&&a.lastEditedBy!==a.createdBy?' · edited by '+esc(PEOPLE[a.lastEditedBy]||''):''}</div>
     <div class="acts2"><button class="btn" data-adone="${esc(a.id)}">Mark done</button><button class="btn ghost" data-aedit="${esc(a.id)}">Edit</button><button class="btn danger" data-acancel="${esc(a.id)}">Cancel</button></div></div></div>`;}
 const logsFor=id=>state.items.filter(x=>x.kind==='log'&&x.catId===id).sort((a,b)=>b.at-a.at);
@@ -218,29 +218,51 @@ function save(){Store.save(state);}
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2200);}
 // Photos are shown or saved only if they are https: links or data:image/ pictures (anything else is dropped).
 function safePhoto(u){if(typeof u!=='string')return '';if(/^data:image\//i.test(u))return u;try{return new URL(u).protocol==='https:'?u:'';}catch(e){return '';}}
-function avatar(c){const ph=safePhoto(c.photo);return ph?`<div class="av"><img alt="" src="${esc(ph)}"></div>`:`<div class="av">${esc((c.name||'?').trim().charAt(0).toUpperCase()||'?')}</div>`;}
+// describe=true (detail header) gives the photo a name for screen readers; compact list rows keep alt="" because the name is right next to it.
+function avatar(c,describe){const ph=safePhoto(c.photo);return ph?`<div class="av"><img alt="${describe?esc('Photo of '+(c.name||'this cat')):''}" src="${esc(ph)}"></div>`:`<div class="av">${esc((c.name||'?').trim().charAt(0).toUpperCase()||'?')}</div>`;}
 const isWeight=l=>l.type==='weight'&&typeof l.weightLb==='number';
+// Log list pagination: 40 at a time, remembered per cat + filter while the page is open.
+const PAGE_SIZE=40,logShown={};
+const pageKey=()=>view.cat+'|'+view.filter;
+const logLimit=()=>logShown[pageKey()]||PAGE_SIZE;
 const lb=n=>(Math.round(n*100)/100).toString()+' lb';
 
 /* ---- render ---- */
+// Snapshot of what the screen depends on: the data plus the local (Central) day, since dates/ages/"past" depend on it.
+const J=(x)=>JSON.stringify(x,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((o,kk)=>(o[kk]=v[kk],o),{}):v);
+let drawnSnap=null,drawnDay=null,drawnView=null;
+const viewKey=()=>(view.cat||'')+'|'+view.filter;
+// Update only the relative time labels ("5m ago", "(past)") in place, leaving scroll, focus and the DOM otherwise untouched.
+function updateDueLabels(){
+  document.querySelectorAll('#main [data-due-ago]').forEach(el=>{const t=ago(+el.dataset.dueAgo);if(el.textContent!==t)el.textContent=t;});
+  document.querySelectorAll('#main [data-due-past]').forEach(el=>{const past=+el.dataset.duePast<Date.now();const want=past?' (past)':'';
+    if((el.textContent||'')!==want)el.innerHTML=past?' <span class="past">(past)</span>':'';});
+}
+// Called by the 60 s timer and by sync updates: redraw only if the data or the day changed.
+function refresh(){
+  if(drawnSnap!==null&&drawnView===viewKey()&&drawnDay===ymd(Date.now())&&drawnSnap===J(state.items)){updateDueLabels();return false;}
+  render();return true;}
 function render(){
+  // keep the scroll position when redrawing the same view; switching cats/home starts at the top as before
   renderMe();
   if(view.cat&&!catById(view.cat)){view.cat=null;}
+  const sameView=drawnView===viewKey(),y=window.scrollY;
   $('#backBtn').hidden=!view.cat;
-  if(!view.cat)return renderHome();
-  renderCat(catById(view.cat));
+  if(!view.cat)renderHome();else renderCat(catById(view.cat));
+  drawnSnap=J(state.items);drawnDay=ymd(Date.now());drawnView=viewKey();
+  if(sameView&&window.scrollY!==y)window.scrollTo(0,y);
 }
 function renderHome(){
   $('#title').textContent='🐾 Our Cats';
   const cs=cats();
   const weekAgo=Date.now()-7*864e5;
   const ups=upcoming().filter(a=>catById(a.catId));
-  $('#main').innerHTML=(ups.length?`<section><h3>📅 Upcoming</h3>${ups.map(a=>`<button class="hcard" data-open="${esc(a.catId)}"><span>📅</span><span><b>${esc(catById(a.catId).name)}</b>, ${esc(shortDesc(a.description))}, ${esc(fmtAppt(a.at))}${a.at<Date.now()?' <span class="past">(past)</span>':''}</span></button>`).join('')}</section>`:'')+(cs.length?`<div class="cats">${cs.map(c=>{
+  $('#main').innerHTML=(ups.length?`<section><h3>📅 Upcoming</h3>${ups.map(a=>`<button class="hcard" data-open="${esc(a.catId)}"><span>📅</span><span><b>${esc(catById(a.catId).name)}</b>, ${esc(shortDesc(a.description))}, ${esc(fmtAppt(a.at))}<span data-due-past="${esc(a.at)}">${a.at<Date.now()?' <span class="past">(past)</span>':''}</span></span></button>`).join('')}</section>`:'')+(cs.length?`<div class="cats">${cs.map(c=>{
     const ls=logsFor(c.id),w=ls.find(isWeight),last=ls[0],sym=ls.some(l=>l.type==='symptom'&&l.at>weekAgo);
     const bits=[ageText(c),c.sex?(c.sex==='female'?'Female':'Male'):'',w?lb(w.weightLb):''].filter(Boolean).join(' · ');
     return `<button class="cat" data-open="${esc(c.id)}">${avatar(c)}<div><div class="nm">${esc(c.name)}${sym?'<span class="badge">symptom this week</span>':''}</div>
       <div class="sub">${esc(bits||'Tap to start logging')}</div>
-      ${last?`<div class="sub">Last: ${esc(TYPE[last.type]?TYPE[last.type].label:last.type)} · ${esc(ago(last.at))}${last.loggedBy?' · '+esc(PEOPLE[last.loggedBy]||last.loggedBy):''}</div>`:''}</div></button>`;}).join('')}</div>`
+      ${last?`<div class="sub">Last: ${esc(TYPE[last.type]?TYPE[last.type].label:last.type)} · <span data-due-ago="${esc(last.at)}">${esc(ago(last.at))}</span>${last.loggedBy?' · '+esc(PEOPLE[last.loggedBy]||last.loggedBy):''}</div>`:''}</div></button>`;}).join('')}</div>`
     :`<div class="empty"><div class="big">🐈</div><p>No cats yet. Add your first cat to start logging.</p></div>`)
     +`<p><button class="btn wide" id="addCat">+ Add a cat</button></p>
      <p class="note">Shared between two people · times in Central Time (CT)<br>This is a log, not medical advice.</p>`;
@@ -251,7 +273,7 @@ function renderCat(c){
   const ls=logsFor(c.id);
   const shown=view.filter==='all'?ls:ls.filter(l=>l.type===view.filter);
   const bits=[ageText(c),c.sex?(c.sex==='female'?'Female':'Male'):'',c.breed,c.color].filter(Boolean).join(' · ');
-  $('#main').innerHTML=`<div class="top">${avatar(c)}<div style="flex:1"><h2>${esc(c.name)}</h2><div class="sub">${esc(bits)}</div></div>
+  $('#main').innerHTML=`<div class="top">${avatar(c,true)}<div style="flex:1"><h2>${esc(c.name)}</h2><div class="sub">${esc(bits)}</div></div>
       <button class="chip" id="editCat">Edit</button></div>
     <section><h3>📅 Upcoming</h3>${(()=>{const u=upcoming(c.id);return u.length?u.map(apptHTML).join(''):'<div class="sub">No upcoming appointments.</div>';})()}
       <p style="margin:10px 0 0"><button class="btn sec wide" id="addAppt">+ Add appointment</button></p></section>
@@ -260,11 +282,12 @@ function renderCat(c){
     <section><h3>Weight</h3>${chart(ls.filter(isWeight))}</section>
     <section><h3>Recent entries</h3>
       <div class="filters">${[{id:'all',label:'All'},...TYPES].map(t=>`<button class="chip${view.filter===t.id?' on':''}" data-f="${t.id}">${esc(t.label)}</button>`).join('')}</div>
-      ${shown.length?`<ul class="log">${shown.slice(0,60).map(entryHTML).join('')}</ul>`:'<div class="sub">Nothing logged yet.</div>'}
-      ${shown.length>60?`<div class="sub">Showing the latest 60 of ${shown.length}.</div>`:''}
+      ${shown.length?`<ul class="log">${shown.slice(0,logLimit()).map(entryHTML).join('')}</ul>`:'<div class="sub">Nothing logged yet.</div>'}
+      ${shown.length>logLimit()?`<p style="margin:10px 0 0"><button class="btn sec wide" id="showOlder">Show older (${shown.length-logLimit()} more)</button></p><div class="sub">Showing the latest ${logLimit()} of ${shown.length}.</div>`:''}
     </section>`;
   $('#editCat').onclick=()=>openCat(c.id);
   $('#addAppt').onclick=()=>openAppt(c.id,null);
+  const so=$('#showOlder');if(so)so.onclick=()=>{logShown[pageKey()]=logLimit()+PAGE_SIZE;render();const b=$('#showOlder');(b||$('#main')).focus({preventScroll:true});};
 }
 function entryHTML(l){const t=TYPE[l.type]||{label:l.type,ic:'•'};
   return `<li data-entry="${esc(l.id)}"><span class="ic">${t.ic}</span><div style="flex:1;min-width:0">
@@ -272,26 +295,40 @@ function entryHTML(l){const t=TYPE[l.type]||{label:l.type,ic:'•'};
     ${l.note?`<div class="n">${esc(l.note)}</div>`:''}
     <div class="sub">${esc(l.type==='weight'?fmtDay(l.at):fmtWhen(l.at))}${l.loggedBy?' · by '+esc(PEOPLE[l.loggedBy]||l.loggedBy):''}${l.lastEditedBy&&l.lastEditedBy!==l.loggedBy?' · edited by '+esc(PEOPLE[l.lastEditedBy]||''):''}</div>
     ${l.type==='symptom'?`<div class="flag">${VET_LINE}</div>`:''}</div></li>`;}
+// Chart thinning: with more than CHART_MAX weigh-ins, keep <=CHART_MAX points: the first, the last, the lowest and
+// highest weight, plus evenly spaced points in between, so the trend and the latest value stay accurate.
+const CHART_MAX=120,CHART_DOTS=30;
+function thinPoints(pts,max){
+  if(pts.length<=max)return pts;
+  const keep=new Set([0,pts.length-1]);let lo=0,hi=0;
+  pts.forEach((p,i)=>{if(p.weightLb<pts[lo].weightLb)lo=i;if(p.weightLb>pts[hi].weightLb)hi=i;});
+  keep.add(lo);keep.add(hi);
+  for(let k=0;k<max&&keep.size<max;k++)keep.add(Math.round(k*(pts.length-1)/(max-1)));
+  for(let i=1;keep.size<max&&i<pts.length;i++)keep.add(i);
+  return [...keep].sort((a,b)=>a-b).slice(0,max).map(i=>pts[i]);}
 function chart(ws){
   if(!ws.length)return '<div class="sub">No weights yet. Tap ⚖️ Weight to add one.</div>';
-  const pts=ws.slice().sort((a,b)=>a.at-b.at);
+  const all=ws.slice().sort((a,b)=>a.at-b.at);
+  const pts=thinPoints(all,CHART_MAX);
   const W=340,H=170,L=38,R=10,T=12,B=26;
-  const xs=pts.map(p=>p.at),ys=pts.map(p=>p.weightLb);
+  const xs=all.map(p=>p.at),ys=all.map(p=>p.weightLb);
   let x0=Math.min(...xs),x1=Math.max(...xs);if(x1===x0){x0-=864e5*3;x1+=864e5*3;}
   let y0=Math.min(...ys),y1=Math.max(...ys);const pad=Math.max(0.3,(y1-y0)*0.15);y0=Math.max(0,y0-pad);y1=y1+pad;
   const X=t=>L+(t-x0)/(x1-x0)*(W-L-R),Y=v=>T+(1-(v-y0)/(y1-y0))*(H-T-B);
   const ticks=[y0,(y0+y1)/2,y1];
   const path=pts.map((p,i)=>(i?'L':'M')+X(p.at).toFixed(1)+','+Y(p.weightLb).toFixed(1)).join(' ');
   const short=ms=>new Intl.DateTimeFormat('en-US',{timeZone:TZ,month:'short',day:'numeric'}).format(new Date(ms));
-  const last=pts[pts.length-1],first=pts[0];
-  const diff=pts.length>1?last.weightLb-first.weightLb:0;
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight over time">
+  const last=all[all.length-1],first=all[0];
+  const diff=all.length>1?last.weightLb-first.weightLb:0;
+  const dots=pts.length>CHART_DOTS?pts.slice(-CHART_DOTS):pts; // dots only for the latest 30 drawn points
+  const label='Weight over time, latest '+lb(last.weightLb)+(all.length>1?'':' (1 weigh-in)');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}" data-points="${pts.length}" data-total="${all.length}">
     ${ticks.map(v=>`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" stroke-opacity=".12"/><text x="${L-5}" y="${Y(v)+4}" text-anchor="end">${v.toFixed(1)}</text>`).join('')}
     <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
-    ${pts.map(p=>`<circle cx="${X(p.at).toFixed(1)}" cy="${Y(p.weightLb).toFixed(1)}" r="4" fill="var(--accent)"/>`).join('')}
+    ${dots.map(p=>`<circle cx="${X(p.at).toFixed(1)}" cy="${Y(p.weightLb).toFixed(1)}" r="4" fill="var(--accent)"/>`).join('')}
     <text x="${L}" y="${H-6}">${esc(short(x0===first.at?first.at:x0+864e5*3))}</text>
     <text x="${W-R}" y="${H-6}" text-anchor="end">${esc(short(last.at))}</text>
-  </svg><div class="sub">Latest ${esc(lb(last.weightLb))} on ${esc(fmtDay(last.at))}${pts.length>1?` · ${diff>=0?'+':''}${(Math.round(diff*100)/100)} lb since ${esc(fmtDay(first.at))} (${pts.length} weigh-ins)`:''}</div>`;
+  </svg><div class="sub">Latest ${esc(lb(last.weightLb))} on ${esc(fmtDay(last.at))}${all.length>1?` · ${diff>=0?'+':''}${(Math.round(diff*100)/100)} lb since ${esc(fmtDay(first.at))} (${all.length} weigh-ins)`:''}</div>`;
 }
 
 /* ---- cat editor ---- */
@@ -307,7 +344,8 @@ function openCat(id){
   $('#cDelete').hidden=!c;$('#cEdited').textContent=c&&c.lastEditedBy?`Last edited by ${PEOPLE[c.lastEditedBy]||''} · ${ago(c.updatedAt)}`:'';
   photoPrev();$('#catDlg').showModal();if(!c)setTimeout(()=>$('#cName').focus(),50);
 }
-function photoPrev(){const ph=safePhoto(catDraft.photo);$('#cPhotoPrev').innerHTML=ph?`<img alt="" src="${esc(ph)}">`:'📷';$('#cPhotoClear').hidden=!ph;}
+function photoPrev(){const ph=safePhoto(catDraft.photo);const nm=($('#cName').value||catDraft.name||'').trim();$('#cPhotoPrev').innerHTML=ph?`<img alt="${esc('Photo of '+(nm||'this cat'))}" src="${esc(ph)}">`:'📷';$('#cPhotoClear').hidden=!ph;}
+$('#cName').addEventListener('input',()=>{if(catDraft&&safePhoto(catDraft.photo))photoPrev();});
 $('#cPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();const url=URL.createObjectURL(f);
   img.onload=()=>{const S=160,cv=document.createElement('canvas');cv.width=cv.height=S;const s=Math.min(img.width,img.height);
     cv.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,S,S);URL.revokeObjectURL(url);
@@ -417,7 +455,7 @@ $('#backBtn').onclick=()=>{if(history.state&&history.state.cat)history.back();el
 addEventListener('popstate',()=>{const id=location.hash.slice(1);view={cat:catById(id)?id:null,filter:'all'};render();});
 {const id=location.hash.slice(1);if(id&&catById(id))view.cat=id;}
 
-Store.subscribe(data=>{if(data&&Array.isArray(data.items)){state=data;if($('#catDlg').open||$('#logDlg').open||$('#apptDlg').open||$('#doneDlg').open){renderMe();return;}render();}});
+Store.subscribe(data=>{if(data&&Array.isArray(data.items)){state=data;if($('#catDlg').open||$('#logDlg').open||$('#apptDlg').open||$('#doneDlg').open){renderMe();return;}refresh();}});
 Store.onStatus((s,label)=>{const el=$('#syncChip');el.dataset.s=s;el.querySelector('span').textContent=label;});
 function renderMe(){$('#meChip').textContent=me?`You: ${PEOPLE[me]}`:'You: ?';}
 function askWho(){const d=$('#whoDlg');d.querySelectorAll('[data-who]').forEach(b=>b.classList.toggle('on',b.dataset.who===me));d.showModal();}
@@ -426,7 +464,8 @@ $('#whoDlg').addEventListener('click',e=>{const b=e.target.closest('[data-who]')
 $('#whoDlg').addEventListener('cancel',e=>{if(!me)e.preventDefault();});
 $('#meChip').onclick=askWho;
 ['catDlg','logDlg','apptDlg','doneDlg'].forEach(id=>$('#'+id).addEventListener('close',()=>render()));
-setInterval(()=>{if(!document.hidden&&!$('#catDlg').open&&!$('#logDlg').open)render();},60000);
+setInterval(()=>{if(!document.hidden&&!$('#catDlg').open&&!$('#logDlg').open&&!$('#apptDlg').open&&!$('#doneDlg').open)refresh();},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&drawnDay&&drawnDay!==ymd(Date.now()))refresh();});
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();if(!me)askWho();Store.start();
 window.__cats={get state(){return state;},get me(){return me;},store:Store,fromChicago,ymd,safePhoto};
